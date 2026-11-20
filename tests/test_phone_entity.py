@@ -13,7 +13,8 @@ import unittest
 _SRC = pathlib.Path(__file__).resolve().parent.parent / "lambda_function.py"
 _FUNCS = {"_calling_code", "normalize_phone", "guard_phone_fields", "entity_form_trigger",
           "_same_value", "put_company_checked"}
-_ASSIGNS = {"_CALLING_CODES", "PHONE_FIELDS", "_ENTITY_FORM_RE", "PERSON_ADDRESS_FIELDS"}
+_ASSIGNS = {"_CALLING_CODES", "PHONE_FIELDS", "_ENTITY_FORM_RE", "_ENTITY_FORM_WEAK_RE",
+            "_NATURAL_PERSON_FORM_RE", "PERSON_ADDRESS_FIELDS"}
 
 _tree = ast.parse(_SRC.read_text())
 _body = [n for n in _tree.body
@@ -96,6 +97,18 @@ class EntityFormDetectionTest(unittest.TestCase):
                                      "Residence Address: 1 Main St"))
         self.assertFalse(self.detect("Client Engagement Form for Natural Persons - Jane Doe",
                                      attachments=["Name of Natural Person Client\nJane Doe"]))
+
+    def test_natural_person_cef_cross_reference_does_not_trigger(self):
+        boilerplate = ("This form is for Clients that are natural persons. Clients transacting as legal entities "
+                       "should use the Client Information Form for Legal Entities located at "
+                       "https://www.rainmakersecurities.com/client-engagement-form-for-entity-persons.")
+        self.assertFalse(self.detect("Fw: Client Engagement Form for Natural Persons - Chad Garcia",
+                                     attachments=[boilerplate + "\nName of Natural Person Client Jane Doe"]))
+
+    def test_entity_form_with_natural_person_cross_reference_triggers(self):
+        self.assertTrue(self.detect(attachments=[
+            "Clients that are natural persons should use the Client Engagement Form for Natural Persons.\n"
+            "Name of Entity Client\nExample Holdings LLC"]))
 
 
 class EntityTriggerTest(unittest.TestCase):

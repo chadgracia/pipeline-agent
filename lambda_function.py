@@ -322,8 +322,13 @@ def guard_phone_fields(fields, country=None, keys=PHONE_FIELDS):
 
 # ── Entity forms (IQF for Legal Entities / entity CEF) ────────────────────────
 _ENTITY_FORM_RE = re.compile(
-    r"principal\s+place\s+of\s+business|name\s+of\s+entity\s+client|entity\s+investor\s+name"
-    r"|for\s+legal\s+entit(?:y|ies)", re.I)
+    r"principal\s+place\s+of\s+business|name\s+of\s+entity\s+client|entity\s+investor\s+name", re.I)
+# "for Legal Entities" alone is weak: the natural-person CEF's instructions cross-reference the
+# "Client Information Form for Legal Entities", so it only counts when no natural-person marker is present.
+_ENTITY_FORM_WEAK_RE = re.compile(r"for\s+legal\s+entit(?:y|ies)", re.I)
+_NATURAL_PERSON_FORM_RE = re.compile(
+    r"name\s+of\s+natural\s+person\s+client|clients\s+that\s+are\s+natural\s+persons"
+    r"|form\s+for\s+natural\s+persons", re.I)
 PERSON_ADDRESS_FIELDS = {f"{p}_{s}" for p in ("work", "home")
                          for s in ("address_1", "address_2", "street", "city", "state", "postal_code", "country")}
 
@@ -335,6 +340,12 @@ def entity_form_trigger():
     sources += [(f"attachment {a.get('filename', '?')!r}", _attachment_text(a)) for a in _CURRENT_ATTACHMENTS]
     for where, text in sources:
         m = _ENTITY_FORM_RE.search(text or "")
+        if m:
+            return f"{where}: {' '.join(m.group(0).split())!r}"
+    if any(_NATURAL_PERSON_FORM_RE.search(text or "") for _, text in sources):
+        return None
+    for where, text in sources:
+        m = _ENTITY_FORM_WEAK_RE.search(text or "")
         if m:
             return f"{where}: {' '.join(m.group(0).split())!r}"
     return None
