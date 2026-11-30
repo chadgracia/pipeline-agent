@@ -67,7 +67,7 @@ The Lambda reads from four buckets. Nothing is written by the agent except via t
 
 These are Pipeline CRM-specific magic numbers worth knowing about:
 
-- `source_id=3581824` → AWS signup source.
+- `lead_source_id=3581824` → AWS signup source.
 - `custom_label_3954543=7043466` → "AWS Reg = Active".
 - `custom_label_3775335=6613673` → "Newsletter = Confirm".
 - Tag `3280123` → Whitelist.

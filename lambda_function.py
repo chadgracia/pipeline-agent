@@ -408,6 +408,65 @@ def call_pipeline_api(method, endpoint, payload=None):
     except Exception as e:
         return {"status": 500, "data": str(e)}
 
+# ── Lead Source (Pipeline person "Source" = native lead_source_id) ────────────
+# Names are resolved live against Pipeline's lead-source list (readable by
+# non-admins), so the agent passes a name and never guesses an ID.
+_lead_sources_cache = None
+
+def get_lead_sources(fetch=None):
+    """{lowercased name: (id, name)} of every Pipeline lead source; {} on failure."""
+    global _lead_sources_cache
+    if _lead_sources_cache is not None and fetch is None:
+        return _lead_sources_cache
+    fetch = fetch or call_pipeline_api
+    out, page, pages = {}, 1, 1
+    while page <= pages and page <= 20:
+        r = fetch("GET", f"/admin/lead_sources.json?per_page=200&page={page}")
+        if r.get("status") != 200 or not isinstance(r.get("data"), dict):
+            logger.warning(f"get_lead_sources: status={r.get('status')}")
+            return out
+        data = r["data"]
+        for e in data.get("entries") or []:
+            if isinstance(e, dict) and e.get("id") and (e.get("name") or "").strip():
+                out[e["name"].strip().lower()] = (int(e["id"]), e["name"].strip())
+        try:
+            pages = int((data.get("pagination") or {}).get("pages") or 1)
+        except (TypeError, ValueError):
+            pages = 1
+        page += 1
+    if out:
+        _lead_sources_cache = out
+    return out
+
+
+def apply_lead_source(fields, sources=None):
+    """Turn a `lead_source` name (or legacy `source_id`) in a person payload into
+    Pipeline's `lead_source_id`, in place. Returns (resolved name or None, flag or None)."""
+    legacy = fields.pop("source_id", None)
+    if legacy and not fields.get("lead_source_id"):
+        fields["lead_source_id"] = legacy
+    name = (fields.pop("lead_source", None) or "").strip()
+    if not name:
+        if fields.get("lead_source_id"):
+            try:
+                fields["lead_source_id"] = int(fields["lead_source_id"])
+            except (TypeError, ValueError):
+                fields.pop("lead_source_id")
+                return None, "lead_source_id was not a number and was NOT written."
+            return f"id {fields['lead_source_id']}", None
+        return None, None
+    sources = get_lead_sources() if sources is None else sources
+    hit = sources.get(name.lower())
+    if hit:
+        fields["lead_source_id"] = hit[0]
+        return hit[1], None
+    fields.pop("lead_source_id", None)
+    valid = sorted(n for _, n in sources.values())
+    if not valid:
+        return None, f"Source '{name}' NOT written: Pipeline's lead-source list could not be read."
+    return None, (f"Source '{name}' NOT written: no such Pipeline lead source. Valid names: "
+                  + ", ".join(valid) + ". Tell Chad which one fits.")
+
 # ── Google Drive (client folders) ─────────────────────────────────────────────
 DRIVE_CLIENTS_FOLDER_ID = "15tJGEiOe4eKszNHDLrm5wG_8C6Icn5wo"
 DRIVE_CREDS_BUCKET      = "pipeline-token"
@@ -1335,6 +1394,8 @@ TOOL_SPECS = [
                 "summary": {"type": "string"},
                 "work_city": {"type": "string"},
                 "work_country": {"type": "string"},
+                "lead_source": {"type": "string", "description": "Pipeline 'Source' by NAME (e.g. 'Claude SEO', 'LinkedIn', 'Client Reference'). Required on every create — see RULE 22. The tool resolves the name live; an unknown name is not written and the valid names come back in lead_source_flag."},
+                "lead_source_id": {"type": "integer", "description": "Only when an instruction gives a numeric Source id (e.g. AWS signups: 3581824). Otherwise use lead_source."},
                 "custom_label_3075382": {"type": "integer", "description": "Role: 6596061=Investor, 6438705=Intermediary"},
                 "custom_label_3759163": {"type": "integer", "description": "Transactor Type: 6484811=Family Office, 6484810=Natural Person, 6484812=Institution, 6484808=VC or PE Fund, 7037492=Hedge Fund, 6484813=Wealth Advisor, 6577160=Co-Broker, 6888332=Foreign Finder"},
                 "custom_label_3923758": {"type": "integer", "description": "Investor Level: 7161646=Hold: Screen for Substantive (default for NEW web signups; never change an existing person's level), 7162165=Substantive, 6950564=Qualified Purchaser, 7209227=Qualified Client, 6950563=Accredited Investor, 6950562=Non-Accredited, 6950561=Unknown"},
@@ -1345,7 +1406,7 @@ TOOL_SPECS = [
     {
         "toolSpec": {
             "name": "update_person",
-            "description": "Update a contact record fields.",
+            "description": "Update a contact record fields. To set Source pass fields.lead_source as a NAME (e.g. 'Claude SEO'); it is resolved live like create_person (RULE 22).",
             "inputSchema": {"json": {"type": "object", "properties": {
                 "person_id": {"type": "integer"},
                 "fields": {"type": "object"}
@@ -2025,6 +2086,7 @@ def _execute_tool_inner(tool_name, tool_input):
         tool_input = dict(tool_input)
         phone_country = tool_input.pop("phone_country", None) or tool_input.get("work_country") or tool_input.get("home_country")
         phone_flags = guard_phone_fields(tool_input, phone_country)
+        lead_source_name, lead_source_flag = apply_lead_source(tool_input)
         # Build person payload from provided fields
         person_data = {}
         standard_fields = ["first_name", "last_name", "email", "home_email", "phone", "mobile",
@@ -2034,7 +2096,7 @@ def _execute_tool_inner(tool_name, tool_input):
                            "work_street", "work_phone",
                            "home_address_1", "home_address_2", "home_city",
                            "home_country", "home_state", "home_postal_code",
-                           "home_email", "home_phone", "source_id"]
+                           "home_email", "home_phone", "lead_source_id"]
         custom_fields = {}
         for field, value in tool_input.items():
             if not value:
@@ -2081,8 +2143,15 @@ def _execute_tool_inner(tool_name, tool_input):
                         f"Include this note in your reply to Chad so he can override if needed.")
                 return {"success": True, "person_id": new_id, "pipeline_url": pipeline_url,
                         "person_type": "Contact", "support_staff_detected": True,
+                        **({"lead_source": lead_source_name} if lead_source_name else
+                           {"lead_source_flag": lead_source_flag or "No Source was set (RULE 22)."}),
                         "message": f"Created as Contact. {note} Reply must include the pipeline_url so Chad can verify."}
             out = {"success": True, "person_id": new_id, "pipeline_url": pipeline_url, "person_type": "Lead", "message": f"Created. Reply must include the pipeline_url so Chad can verify."}
+            if lead_source_name:
+                out["lead_source"] = lead_source_name
+            else:
+                out["lead_source_flag"] = lead_source_flag or "No Source was set. State 'Source: NOT SET' in your reply (RULE 22)."
+                out["message"] += " Source not written — report lead_source_flag to Chad."
             if phone_flags:
                 out["phone_flags"] = phone_flags
                 out["message"] += " Some phone values were NOT written — report phone_flags to Chad."
@@ -2093,6 +2162,7 @@ def _execute_tool_inner(tool_name, tool_input):
         fields = dict(tool_input["fields"])
         phone_country = fields.pop("phone_country", None) or fields.get("work_country") or fields.get("home_country")
         phone_flags = guard_phone_fields(fields, phone_country)
+        lead_source_name, lead_source_flag = apply_lead_source(fields)
         # Entity IQF/CEF: the Principal Place of Business belongs on the linked company
         # (update_company), never on the contact person's work/home address.
         blocked_address, entity_trigger = [], None
@@ -2159,6 +2229,10 @@ def _execute_tool_inner(tool_name, tool_input):
             notes["blocked_downgrades"] = blocked_downgrades
         if phone_flags:
             notes["phone_flags"] = phone_flags
+        if lead_source_name:
+            notes["lead_source"] = lead_source_name
+        if lead_source_flag:
+            notes["lead_source_flag"] = lead_source_flag
         if kept_company:
             notes["company_link_kept"] = kept_company
         if blocked_address:
@@ -2178,7 +2252,7 @@ def _execute_tool_inner(tool_name, tool_input):
         result = call_pipeline_api("PUT", f"/people/{tool_input['person_id']}.json", payload)
         if result["status"] == 200:
             out = {"success": True, "message": "Record updated. Do not verify or retry — report success to the user.", **notes}
-            if blocked_downgrades or phone_flags or blocked_address:
+            if blocked_downgrades or phone_flags or blocked_address or lead_source_flag:
                 out["message"] += (" Some fields were NOT changed — report blocked_downgrades / phone_flags / "
                                    "entity_guard_fired to the user.")
             return out
@@ -3480,7 +3554,7 @@ def lambda_handler(event, context):
                         f"AWS SIGNUP AUTOMATION - DO NOT ASK CHAD FOR CONFIRMATION - PROCEED AUTOMATICALLY:\n\n"
                         f"A new user just signed up at trades.graciagroup.com with email: {signup_email}\n\n"
                         f"This person does NOT exist in Pipeline (already verified). Create a new lead:\n"
-                        f"- source_id=3581824 (AWS)\n"
+                        f"- lead_source_id=3581824 (AWS)\n"
                         f"- custom_label_3954543=[7043466] (AWS Reg=Active)\n"
                         f"- Newsletter=Confirm (6613673)\n"
                         f"- Whitelist tag (3280123), Role=Investor (6596061), Investor Level=Hold: Screen for Substantive (7161646)\n"

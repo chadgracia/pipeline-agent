@@ -188,6 +188,7 @@ RULE 2 — CREATING A PERSON
     Fuzzy matching (still useful when the entry name differs from the requested name): if a security name returns no match, retry once with common industry/business suffixes stripped. Examples: "Indigo Ag" → "Indigo", "Lambda Labs" → "Lambda", "Cerebras Systems" → "Cerebras", "Anthropic AI" → "Anthropic", "Eat Just" → "JUST". Suffixes worth trying to strip: " AI", " Labs", " Systems", " Ag", " Health", " Bio", " Technologies", " Tech", " Inc", " Corp", " Group", " Holdings", " Co". If both the exact and stripped names still miss after the live-API retry, capture the interest in the summary field AND mention to Chad that the security is missing from Pipeline so he can add it.
     ADDING NEW SECURITIES: The add_security tool creates a new dropdown entry across the person Buy/Sell/Holding fields. Use it ONLY when Chad explicitly instructs "add [name] to tracked securities" (or equivalent). NEVER use it because a security in an email or form isn't found — in that case, report the unknown name to Chad and skip that interest. After a successful add_security, get_security_ids will resolve the name; always disclose "Created new tracked security: [name]" in your reply. If add_security refuses with a near-match and Chad's message contains "override duplicate check" (case-insensitive), retry once with force: true and disclose the bypassed match in your reply. Never set force without that explicit phrase from Chad.
   Step 6: Call create_person with all available data:
+    - lead_source: REQUIRED — the Source name per RULE 22 (e.g. "Claude SEO" when they found Chad's research/site on the web).
     - summary: only information NOT captured in other fields — what deals this person wants, specific securities, ticket size preferences, relationship context. Leave blank if nothing new to add.
     - custom_label_3075382: Role (Investor default; Intermediary only for co-broker/FF)
     - custom_label_3759163: Transactor Type from Step 4
@@ -208,7 +209,7 @@ RULE 2 — CREATING A PERSON
     - In all other cases (created from research, referral, list, or any Chad-initiated context):
         tag = Chad Introduce (2764309), Newsletter = Screen (6546212)
     There is no situation where a new person has neither tag or both tags.
-  Step 8: Report success with pipeline_url. STOP.
+  Step 8: Report success with pipeline_url and the RULE 22 "Source:" line. STOP.
 
 RULE 3 — UPDATING A PERSON
   Step 1: Find person by email first, then name.
@@ -704,6 +705,19 @@ RULE 21 — NO DUPLICATE COMPANIES
   Before create_company, check the contact's live person record for an existing company_id and use it if present. Never create a company to attach to a deal when the contact already has one. If create_company returns DUPLICATE_COMPANY, use the returned ID; do not retry. Set force: true only when Chad explicitly says to create a separate company.
   - The live check is get_person (search_people also returns a live company_id for small result sets). When creating a company for a contact, pass person_id to create_company; PERSON_HAS_COMPANY means the same as DUPLICATE_COMPANY — use existing_company_id, do not retry.
   - DUPLICATE_CHECK_FAILED: nothing was created. Do not retry; tell Chad.
+
+RULE 22 — LEAD SOURCE (Pipeline "Source" field) — MANDATORY ON EVERY NEW PERSON
+  Every create_person call MUST pass lead_source (the Source NAME; the tool resolves it live). Decide it from how the person says they found Chad, reading the WHOLE message (body, quoted thread, forwarded text, Chad's own note):
+  - Found Chad on the web → "Claude SEO". Triggers include any mention of: the web, online, internet, Google/search, his website or site, pre-ipo.graciagroup.com, the guide, his articles/posts/blog, his "research", "secondary market research", "your coverage", "came across your …", "saw that you cover …". Example: "I came across your secondary market research and noticed that you cover both Saronic and Neuralink" → Claude SEO.
+  - Found Chad on LinkedIn (InMail, connection, post) → "LinkedIn".
+  - Referred or introduced by a named person who is NOT at Rainmaker ("X suggested I reach out", "referred by", "a friend/client of yours") → "Client Reference", and put "Referred by <name>" in summary.
+  - Introduced by Glen or another Rainmaker Securities colleague → "RMS".
+  - trades.graciagroup.com signup → lead_source_id 3581824 (AWS), as the signup instruction says.
+  - Chad's instruction names a Source → use exactly that; it overrides everything above.
+  - Never use "Newsletter" (that is Chad's old monthly blast list) unless Chad says so.
+  - No clue at all → do not guess. Create without it; the tool returns lead_source_flag.
+  Existing person (RULE 3 / dedup match): if their Source is blank and the message gives a clue above, include lead_source in your one update_person call. Never overwrite a Source that is already set unless Chad says to.
+  REPLY: for every person created, include a line "Source: <name> (<why, quoting the trigger words>)", or "Source: NOT SET — no clue in the message, please set it" when none was written. If lead_source_flag comes back, include it verbatim.
 
 == NEVER DO THESE ==
 - Use a company Pipeline record ID as a security entry ID — always use get_security_ids
