@@ -263,6 +263,9 @@ _CALLING_CODES = {
 }
 PHONE_FIELDS = ("phone", "mobile", "work_phone", "home_phone")
 COMPANY_ADDRESS_FIELDS = ("address_1", "address_2", "city", "state", "postal_code", "country")
+TRANSFERABILITY_FIELD = "custom_label_3900670"
+TRANSFERABILITY_OPTIONS = {"Direct Allowed": 6888891, "Only Approved Transactors": 6888892, "Direct Blocked": 6888893,
+                           "Only Preferred": 6997487, "Only Current Cap Table": 6997488}
 
 def _calling_code(country):
     return _CALLING_CODES.get(re.sub(r"[^a-z ]", "", (country or "").lower()).strip())
@@ -1327,6 +1330,70 @@ def check_company_summary(text):
             "(put internal notes in add_note): " + SUMMARY_RULES)
 
 
+TRANSFERABILITY_DESC = ("Transferability (fields.transferability, company multi-select custom_label_3900670) records issuer transfer restrictions and controls what trades.graciagroup.com shows. Pass the full new list of labels; it replaces the current value. Options: 'Direct Allowed' = no restriction. 'Only Preferred' = common shares cannot transfer; direct common sell deals are hidden. 'Direct Blocked' = no direct share transfers at all (the most restrictive; use when no transferable shares exist); every direct sell deal is hidden, SPV deals stay live. 'Only Approved Transactors' = transfers need company approval; deals stay live with a note. 'Only Current Cap Table' = buyer must be an existing shareholder; deals stay live with a note. To lift a restriction set 'Direct Allowed'. Only change Transferability when Chad or Kate explicitly asks or gives transfer-restriction intelligence in their message; never infer it from news, web research or deal notes. Never use custom_label_4002734 (High Priority) or custom_label_4004498 (Directory) for this. Always report the previous and new values, and when the new value is 'Direct Blocked' or 'Only Preferred' tell the user that the company's affected direct sell deals will disappear from trades at the next hourly refresh.")
+
+
+def transferability_labels(raw):
+    """Pipeline's stored Transferability value (list, int or "a,b" string of IDs) → list of labels."""
+    by_id = {v: k for k, v in TRANSFERABILITY_OPTIONS.items()}
+    if raw is None or raw == "":
+        return []
+    items = raw if isinstance(raw, list) else str(raw).replace("|", ",").split(",")
+    out = []
+    for x in items:
+        x = str(x).strip()
+        if x:
+            out.append(by_id.get(int(x), f"unknown option {x}") if x.isdigit() else f"unknown option {x}")
+    return out
+
+
+def resolve_transferability(fields):
+    """Pop fields.transferability (labels) / custom_label_3900670 (IDs) and validate them.
+
+    Returns (ids, error): (None, None) when neither key is present; (list of ints, None) on success —
+    the FULL new value (replace, never merge); (None, error string) when anything is invalid, in which
+    case the caller must write nothing at all."""
+    has_labels = "transferability" in fields
+    has_raw = TRANSFERABILITY_FIELD in fields
+    if not has_labels and not has_raw:
+        return None, None
+    labels = fields.pop("transferability", None)
+    raw = fields.pop(TRANSFERABILITY_FIELD, None)
+    valid = ", ".join(f"'{k}'" for k in TRANSFERABILITY_OPTIONS)
+    refuse = ("Transferability REJECTED — nothing was written to Pipeline for this call. {}. "
+              f"Valid Transferability labels: {valid}. Pass fields.transferability as the full new list of labels.")
+    if has_labels and has_raw:
+        return None, refuse.format("Pass either fields.transferability or custom_label_3900670, not both")
+    if has_labels:
+        by_label = {k.casefold(): v for k, v in TRANSFERABILITY_OPTIONS.items()}
+        items = labels if isinstance(labels, list) else [labels]
+        bad = [x for x in items if not isinstance(x, str) or x.strip().casefold() not in by_label]
+        if bad:
+            return None, refuse.format(f"Unknown label(s): {bad}")
+        ids = [by_label[x.strip().casefold()] for x in items]
+    else:
+        valid_ids = set(TRANSFERABILITY_OPTIONS.values())
+        if isinstance(raw, list):
+            items = raw
+        elif isinstance(raw, str):
+            items = raw.replace("|", ",").split(",")
+        else:
+            items = [raw]
+        items = [x.strip() if isinstance(x, str) else x for x in items]
+        items = [x for x in items if x != ""]
+        bad = [x for x in items if isinstance(x, bool) or not str(x).isdigit() or int(x) not in valid_ids]
+        if bad:
+            return None, refuse.format(f"Invalid custom_label_3900670 option ID(s): {bad}; valid IDs are "
+                                       f"{sorted(valid_ids)}")
+        ids = [int(x) for x in items]
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return None, refuse.format("Empty list — to lift a restriction set 'Direct Allowed'")
+    if TRANSFERABILITY_OPTIONS["Direct Allowed"] in ids and len(ids) > 1:
+        return None, refuse.format("'Direct Allowed' means no restriction and cannot be combined with another option")
+    return ids, None
+
+
 TOOL_SPECS = [
     {
         "toolSpec": {
@@ -1416,10 +1483,10 @@ TOOL_SPECS = [
     {
         "toolSpec": {
             "name": "update_company",
-            "description": "Update a company record fields. Hiive market data fields: hiive_bid (custom_label_3997298) = highest bid price on Hiive (currency, per share), hiive_ask (custom_label_3997297) = lowest ask price on Hiive (currency, per share). The corresponding date fields (custom_label_3997299 ask date, custom_label_3997300 bid date) are set automatically to today when bid or ask is updated — never pass them explicitly.",
+            "description": "Update a company record fields. Hiive market data fields: hiive_bid (custom_label_3997298) = highest bid price on Hiive (currency, per share), hiive_ask (custom_label_3997297) = lowest ask price on Hiive (currency, per share). The corresponding date fields (custom_label_3997299 ask date, custom_label_3997300 bid date) are set automatically to today when bid or ask is updated — never pass them explicitly. " + TRANSFERABILITY_DESC,
             "inputSchema": {"json": {"type": "object", "properties": {
                 "company_id": {"type": "integer"},
-                "fields": {"type": "object", "description": "Fields to update. Address: address_1 (street), address_2, city, state, postal_code, country — these overwrite the company's current address. Phone: phone1 (pass as written; normalized to E.164, refused if digits would be lost); optional phone_country hint (not stored). Includes Hiive market data: custom_label_3997298=hiive_bid (highest bid, per share), custom_label_3997297=hiive_ask (lowest ask, per share). Bid/ask date fields are auto-set to today — never pass them explicitly. Summary: \"description\" (alias \"summary\") is the PUBLIC, seller-facing company Summary and must follow these rules: " + SUMMARY_RULES},
+                "fields": {"type": "object", "description": "Fields to update. Address: address_1 (street), address_2, city, state, postal_code, country — these overwrite the company's current address. Phone: phone1 (pass as written; normalized to E.164, refused if digits would be lost); optional phone_country hint (not stored). Includes Hiive market data: custom_label_3997298=hiive_bid (highest bid, per share), custom_label_3997297=hiive_ask (lowest ask, per share). Bid/ask date fields are auto-set to today — never pass them explicitly. " + TRANSFERABILITY_DESC + " Summary: \"description\" (alias \"summary\") is the PUBLIC, seller-facing company Summary and must follow these rules: " + SUMMARY_RULES},
                 "industry": {"type": "array", "items": {"type": "string"}, "description": "List of industry tags e.g. [\"AI\", \"Defense\", \"Robotics\"]. Will be mapped to entry IDs automatically and merged with existing values."}
             }, "required": ["company_id", "fields"]}}
         }
@@ -2265,6 +2332,10 @@ def _execute_tool_inner(tool_name, tool_input):
             "hiive_ask":            "custom_label_3997297",
         }
         fields = dict(tool_input["fields"])
+        # Transferability: validate first — any bad label/ID refuses the whole call before anything is written.
+        transfer_ids, transfer_error = resolve_transferability(fields)
+        if transfer_error:
+            return {"success": False, "error": transfer_error}
         summary_note = drop_empty_summary(fields)
         if "summary" in fields and "description" not in fields:
             fields["description"] = fields.pop("summary")
@@ -2301,6 +2372,14 @@ def _execute_tool_inner(tool_name, tool_input):
             live = call_pipeline_api("GET", f"/companies/{tool_input['company_id']}.json")
             if live["status"] == 200 and isinstance(live["data"], dict):
                 notes["previous_address"] = {k: live["data"].get(k) for k in COMPANY_ADDRESS_FIELDS}
+        if transfer_ids is not None:
+            live_t = call_pipeline_api("GET", f"/companies/{tool_input['company_id']}.json")
+            if live_t["status"] != 200 or not isinstance(live_t["data"], dict):
+                return {"success": False, "error": "Could not read the live company to record its current "
+                        "Transferability — nothing was written. Report this to the user; do not retry."}
+            notes["previous_transferability"] = transferability_labels(
+                (live_t["data"].get("custom_fields") or {}).get(TRANSFERABILITY_FIELD))
+            notes["new_transferability"] = transferability_labels(transfer_ids)
         standard = {}
         custom = {}
         for k, v in fields.items():
@@ -2314,6 +2393,8 @@ def _execute_tool_inner(tool_name, tool_input):
             industry_ids = [INDUSTRY_MAP[i] for i in tool_input["industry"] if i in INDUSTRY_MAP]
             if industry_ids:
                 custom["custom_label_3065122"] = industry_ids
+        if transfer_ids is not None:
+            custom[TRANSFERABILITY_FIELD] = transfer_ids  # REPLACE: full new value, never merged
         # For multi-select fields, fetch existing and merge — send as JSON arrays
         COMPANY_MULTI_SELECT = {"custom_label_3749627", "custom_label_3749628", "custom_label_3746654", "custom_label_3065122"}
         logger.info(f"update_company custom keys: {list(custom.keys())}")
@@ -2356,7 +2437,14 @@ def _execute_tool_inner(tool_name, tool_input):
         if unknown:
             notes["unknown_address_fields"] = unknown
         if result["status"] == 200:
-            return {"success": True, **notes, "message": "Record updated. Do not verify or retry — report success (and any summary_note / phone_flags / rename_blocked / entity_guard_fired / unknown_address_fields) to the user."}
+            message = ("Record updated. Do not verify or retry — report success (and any summary_note / phone_flags / "
+                       "rename_blocked / entity_guard_fired / unknown_address_fields) to the user.")
+            if transfer_ids is not None:
+                message += " Report previous_transferability and new_transferability to the user."
+                if set(notes["new_transferability"]) & {"Direct Blocked", "Only Preferred"}:
+                    message += (" Tell the user the company's affected direct sell deals will disappear from "
+                                "trades at the next hourly refresh.")
+            return {"success": True, **notes, "message": message}
         return {"success": False, "status": result["status"], "error": result["data"]}
 
     elif tool_name == "create_company":
