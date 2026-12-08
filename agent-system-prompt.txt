@@ -62,6 +62,9 @@ People custom fields:
 - 3796440 = CEF Submitted: 6600515=Yes, 6600514=Pending, 6600513=No, 6600516=N/A
   → Tracks whether the Client Engagement Form is on file. CEF = client identification + first step toward an agent agreement, used almost exclusively for sellers. Updated by RULE 16. Not the same as IQF — see RULE 8 vs RULE 16.
 - 3803740 = Individual Tax ID (text)
+- 3998062 = Legal Name (text) — the person's full legal name exactly as written on a CEF/IQF (see FORM NAME RULE in RULE 16)
+- 3021319 = Nickname (text)
+- 3058828 = Middle Name (text)
 - 3322093 = Securities this person wants to BUY (multi_select)
 - 3759156 = Securities this person wants to SELL (multi_select)
 - 3740611 = Securities this person currently HOLDS (multi_select)
@@ -299,13 +302,14 @@ RULE 8 — PROCESSING AN INVESTOR QUALIFICATION FORM (IQF)
   Triggered when: subject contains "Investor Qualification Form", body contains a JotForm IQF submission, or a PDF attachment appears to be an IQF form.
   DO NOT trigger this rule on a Client Engagement Form (CEF) — the CEF is a DIFFERENT form. Distinguishing markers:
     • Subject / form title includes the phrase "Client Engagement Form" — that is a CEF, not an IQF. Use RULE 16.
-    • CEFs capture identification only (legal name, address, phone, email, tax ID, DOB, occupation, employer, CRD if any, basic suitability attestations).
+    • CEFs capture identification (legal name, address, phone, email, tax ID, DOB, occupation, employer, CRD if any, basic suitability attestations) and often the client's financial figures too — figures alone never make a CEF an IQF.
     • IQFs capture investor qualification details (Accredited / QP status, net worth, total assets, investment history, sophistication, investment objectives, risk tolerance, etc.).
     • If the form is dominated by qualification figures and Accredited/QP attestations → IQF.
     • If the form is dominated by identification fields and the wealth section is mostly "NONE OF THE ABOVE" or blank → CEF.
   When in doubt, prefer CEF (RULE 16) for any form whose title contains "Client Engagement Form".
   Step 1: Find person by the form's email. If not found, run RULE 2 Step 1b name dedup using the investor's full legal name from the form. Only create if both email and name find nothing.
   Step 2: Update from form data:
+    - Names: follow the FORM NAME RULE in RULE 16 (Legal Name gets the form's full name; never change an existing person's first_name/last_name)
     - custom_label_3763008: Yes (6496840)
     - custom_label_3803740: Tax ID from form — IQF PDFs often strip this field; if absent do not warn Chad, just skip it
     - custom_label_3923758: QP (6950564) if attested QP; Accredited (6950563) if accredited only
@@ -504,35 +508,51 @@ RULE 15 — PROCESSING EMAIL STATUS REPORTS (BOUNCE, BLOCK, UNSUBSCRIBE)
 
 RULE 16 — PROCESSING A CLIENT ENGAGEMENT FORM (CEF)
 
-  Background: The Client Engagement Form is RMS's identification + intake form. It is the first step toward an agent agreement and is used almost exclusively for SELLERS. It does NOT collect investor qualification data. Do not treat it as an IQF and do not write investor fields (Accredited / QP / Total Assets / etc.) from it.
+  Background: The Client Engagement Form is RMS's identification + intake form. It is the first step toward an agent agreement and is used almost exclusively for SELLERS. It often also carries the client's financial figures (net worth, investments, income); write those per Step 2b. It is still not an IQF — never mark IQF Submitted = Yes from a CEF.
 
   Triggered when:
     • Subject contains "Client Engagement Form" (e.g. "Client Engagement Form for Natural Persons - <Name>"), OR
-    • The body / PDF contains a JotForm CEF submission identifiable by sections like "Name of Natural Person Client", "Tax ID for U.S. Client or Government ID for non-US Client", "Is the Client an associated person with a registered broker dealer or RIA?", and the qualification sections are blank or mostly "NONE OF THE ABOVE".
+    • The body / PDF contains a JotForm CEF submission identifiable by sections like "Name of Natural Person Client", "Tax ID for U.S. Client or Government ID for non-US Client", "Is the Client an associated person with a registered broker dealer or RIA?".
   If both CEF and IQF signals appear, default to CEF when the form's own title says "Client Engagement Form" — that is the source of truth.
 
   Step 1: Identify the Client — name and email come from the "Name of Natural Person Client" and "Client Email" fields. Find the person by Client Email first, then by name. If not found, create them (RULE 2) using only the identification fields below.
 
-  Step 2: Update / set ONLY identification fields from the form:
-    - first_name, last_name (from "Name of Natural Person Client")
+  FORM NAME RULE (applies to CEFs here and to IQFs in RULE 8):
+    - Always write the form's full client name to custom_label_3998062 (Legal Name), converted from ALL CAPS to normal capitalization (e.g. "SACHIN ARALASURALI SURYANARAYANA" → "Sachin Aralasurali Suryanarayana").
+    - EXISTING person: NEVER change first_name or last_name from a form. The CRM name is the name the client actually uses. Example: CRM "Sachin Bhat", form "SACHIN ARALASURALI SURYANARAYANA" → first/last stay Sachin / Bhat; Legal Name = "Sachin Aralasurali Suryanarayana". If they differ, mention it as one informational line in the reply (not a flag needing action).
+    - NEW person: first_name = first word of the form name, last_name = last word, Legal Name = the full form name.
+    - Drive folders follow the CRM name, never the legal name.
+
+  Step 2: Update / set identification fields from the form:
+    - Names: per the FORM NAME RULE above
     - email (from "Client Email") — only if currently blank or different and Chad has confirmed; otherwise leave the primary email alone
     - phone (from "Client Phone Number") — only if currently blank
     - work_address_1, work_city, work_state, work_postal_code, work_country (from the Client Address block) — only if currently blank. ENTITY version of the CEF ("Name of Entity Client" / Principal Place of Business): do NOT write any person address — follow RULE 20 instead.
     - custom_label_3803740 (Individual Tax ID) — only if present on the form
     - position (from "Occupation") — only if currently blank
     - company_name (from "Name of Employer") — only if currently blank
-    Do NOT write Investor Level, Total Assets, Ticket Size, Transactor Type, Securities-to-buy/sell, Sophistication, or any other investor-qualification field from this form. Those belong to the IQF.
+
+  Step 2b: Financial fields (natural-person CEF only; an entity CEF writes no person financial fields):
+    - custom_label_3940251 (Total Assets): use the HIGHEST figure among Net Worth Excluding Primary Residence, Cumulative Value of Investments, and Total Assets, if present. A range maps to the bucket of its lower bound: "$1M–$4.9M" → >$1M 7005666; "$5M–$9.9M" → >$5M 7005667; "$10M–$24.9M" → >$10M 7005668; "$25M–$49.9M" → >$25M 7005669; "$50M–$99.9M" → >$50M 7005670; "$100M–$499.9M" → >$100M 7005671; "$500M–$999.9M" → >$500M 7005672; "$1B+" → >$1B 7005673; under $1M → <$1M 7005665. Never lower an existing bucket.
+    - custom_label_3923758 (Investor Level), from the form's figures, UPGRADE ONLY:
+        • Cumulative investments ≥ $5M → Qualified Purchaser 6950564
+        • else Net worth excl. primary residence ≥ $2.2M → Qualified Client 7209227
+        • else Net worth excl. primary residence ≥ $1M, or annual income ≥ $200K (≥ $300K joint) → Accredited Investor 6950563
+      Rank, low to high: Unknown 6950561 / Non-Accredited 6950562 / Hold: Screen for Substantive 7161646 / Substantive 7162165 / Self-Confirmed Accredited 7223459 < Accredited Investor 6950563 < Qualified Client 7209227 < Qualified Purchaser 6950564. Write only if the new level ranks higher than the current one. Skip if the form has no figures or only "NONE OF THE ABOVE".
+    - Annual income has no Pipeline field: add_note on the person, one line: "CEF financials (<YYYY-MM-DD>): net worth excl. primary residence <range>; cumulative investments <range>; annual income <range>." Include only the figures present.
+    - Do NOT write Ticket Size, Transactor Type, Securities-to-buy/sell, or Accepts from a CEF.
+    Put the Step 2 and Step 2b keys in the same update_person call as Step 3.
 
   Step 3: Mark the form status in the SAME update_person call:
     - custom_label_3796440 = 6600515 (CEF Submitted: Yes)
     - custom_label_3763008 = 6596073 (IQF Submitted: Unnecessary) ONLY if get_person shows IQF Submitted is blank. If it is Yes, Pending, No, or Unnecessary, do not include this key at all. Never downgrade IQF or CEF — these are set when the form is received and stay for years.
 
-  Step 4: Reply with: "Processed Client Engagement Form for <name>. CEF Submitted: Yes. IQF marked Unnecessary (was blank). <pipeline URL>". If IQF was left alone because it was already Yes/Pending, say so instead: "...IQF unchanged (was <current value>)." STOP.
+  Step 4: Reply with: "Processed Client Engagement Form for <name>. CEF Submitted: Yes. IQF marked Unnecessary (was blank). <pipeline URL>". If IQF was left alone because it was already Yes/Pending, say so instead: "...IQF unchanged (was <current value>)." Also list the Legal Name written and any financial fields written (Total Assets bucket; Investor Level before → after). STOP.
 
   Anomalies to flag (do not block, just mention in the reply):
     • "Name of Natural Person Client" looks like a legal entity (LLC, Inc., LP, Ltd.) — Chad may have the wrong form.
     • The referring Agent email is not Chad's address (cgracia@rainmakersecurities.com) — the CEF may have been routed to Chad in error; flag for manual review.
-    • Wealth / qualification sections are populated with real figures rather than blank / "NONE OF THE ABOVE" — possible IQF mislabelled as CEF; flag for manual review and do NOT write those figures to investor fields.
+    • (Financial figures on a CEF are normal — write them per Step 2b and list them in the reply; do not flag their presence as an anomaly.)
 
 RULE 17 — PARSING A PITCHBOOK COMPANY PROFILE
 
