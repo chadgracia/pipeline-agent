@@ -519,7 +519,10 @@ RULE 16 — PROCESSING A CLIENT ENGAGEMENT FORM (CEF)
 
   FORM NAME RULE (applies to CEFs here and to IQFs in RULE 8):
     - Always write the form's full client name to custom_label_3998062 (Legal Name), converted from ALL CAPS to normal capitalization (e.g. "SACHIN ARALASURALI SURYANARAYANA" → "Sachin Aralasurali Suryanarayana").
-    - EXISTING person: NEVER change first_name or last_name from a form. The CRM name is the name the client actually uses. Example: CRM "Sachin Bhat", form "SACHIN ARALASURALI SURYANARAYANA" → first/last stay Sachin / Bhat; Legal Name = "Sachin Aralasurali Suryanarayana". If they differ, mention it as one informational line in the reply (not a flag needing action).
+    - EXISTING person — compare each of first_name and last_name with the words of the form name:
+        • CORRECT it from the form when the CRM value is clearly an error: blank; a single initial; a placeholder (e.g. "Unknown", "-", or the email handle like "sachinbhat"); wrong capitalization (e.g. "sachin", "SACHIN"); or a near-spelling of a word on the form (a typo of 1–2 letters, e.g. CRM "Sachn" or "Aralsurali" vs form "Sachin Aralasurali"). Use the form's word, normally capitalized. Say in the reply what was changed (old → new).
+        • KEEP it when the CRM word does not appear on the form at all and is not a near-spelling of a form word (e.g. CRM last name "Bhat" vs form "SACHIN ARALASURALI SURYANARAYANA"), or when it is a nickname of a form word (Bob/Robert, Zach/Zachary). That is the name the client actually uses. Add one informational line to the reply: "CRM name <first last> kept; legal name differs: <Legal Name>." Chad will tell you if it should change.
+        • If unsure which case applies, KEEP and mention it.
     - NEW person: first_name = first word of the form name, last_name = last word, Legal Name = the full form name.
     - Drive folders follow the CRM name, never the legal name.
 
