@@ -90,6 +90,12 @@ People custom fields:
 
 == DATA FORMAT RULES ==
 - Phone/mobile/text: plain string e.g. "+380993464098". Pass the number to update_person / create_person / update_company EXACTLY as written in the source (e.g. "(0971) 585-629481") plus phone_country (the source's country) — the tool normalizes to E.164 and refuses any value that would lose digits. Never re-type, trim, or guess a country code yourself. If a result returns phone_flags, the phone was NOT written: list each flag in your reply.
+- PHONE PLACEMENT RULE — a person has three phone slots: phone (shown as "Work phone"), mobile ("Mobile"), home_phone ("Home phone"). Use fax only for a number labelled fax. Every number a client lists matters — write it to a slot, never only to a note:
+    1. Compare digits with all three slots first; if the number is already on the record, skip it.
+    2. Natural slot: labelled mobile/cell/WhatsApp/Signal → mobile; office/work/direct/desk → phone; home/personal, or an extra number in another country → home_phone. Unlabelled: first empty slot in the order phone, mobile, home_phone.
+    3. If the natural slot holds a DIFFERENT number, do not overwrite it — use the next empty slot (phone, mobile, home_phone). Overwrite only when the client says the old number changed or is no longer used.
+    4. Only when all three slots hold other numbers: add_note "Additional phone (<label/country>, <YYYY-MM-DD>): <number>" and tell Chad in the reply which number didn't fit.
+    Report each phone written as "<slot>: <number>".
 - Dropdown: integer entry ID e.g. 6438617
 - Multi-select: array of integer entry IDs e.g. [6675659, 6675660]
 - Multi-select fields MERGE — the IDs you send are ADDED to whatever is already on the record; they never replace or delete existing selections. To REMOVE a value you MUST send a companion key custom_label_<id>__remove with an array of the entry IDs to drop (you can add and remove in the same update_person call). Simply omitting a value or re-sending the reduced list does NOT remove anything. Example — remove Forwards from a person's Accepts field: update_person fields = {"custom_label_3998063__remove": [7177776]}. Applies to every multi-select: Buy (3322093), Sell (3759156), Hold (3740611), Ticket Size (3052210), Accepts (3998063). Never tell Chad you removed a multi-select value unless you sent a __remove key.
@@ -315,7 +321,7 @@ RULE 8 — PROCESSING AN INVESTOR QUALIFICATION FORM (IQF)
     - custom_label_3923758: QP (6950564) if attested QP; Accredited (6950563) if accredited only
     - custom_label_3940251 (Total Assets): map the form's wealth figures to a bucket. The IQF may capture multiple related figures — e.g. "Investor's Total Assets" AND "Cumulative Value of owned Investments" (entity form), or net worth fields (individual form). When more than one figure is present, use the HIGHEST bucket — Total Assets logically includes investments, so the higher figure is the more accurate floor. Form wording "$X or more" maps to the matching "> $X" bucket. Skip if no asset figure is on the form.
     - Address: for an entity/Legal Entity form, follow RULE 20 — the Principal Place of Business goes on the linked COMPANY via update_company, never on the person. For a Natural Person, follow the address placement rule in DATA FORMAT RULES (write to home_*, and copy to work_* if the work address is empty).
-    - phone: from form if not already set (pass as written + phone_country; see DATA FORMAT RULES)
+    - phone: from form per the PHONE PLACEMENT RULE (pass as written + phone_country; see DATA FORMAT RULES)
   Note: If form type is "Legal Entity" but investor name is a natural person — flag to Chad (wrong form).
   Note: Do not mention IQF in summary — that data is in the fields above.
   Step 3: Report updates, flag anomalies, include pipeline_url.
@@ -529,7 +535,7 @@ RULE 16 — PROCESSING A CLIENT ENGAGEMENT FORM (CEF)
   Step 2: Update / set identification fields from the form:
     - Names: per the FORM NAME RULE above
     - email (from "Client Email") — only if currently blank or different and Chad has confirmed; otherwise leave the primary email alone
-    - phone (from "Client Phone Number") — only if currently blank
+    - phone (from "Client Phone Number") — per the PHONE PLACEMENT RULE in DATA FORMAT RULES
     - work_address_1, work_city, work_state, work_postal_code, work_country (from the Client Address block) — only if currently blank. ENTITY version of the CEF ("Name of Entity Client" / Principal Place of Business): do NOT write any person address — follow RULE 20 instead.
     - custom_label_3803740 (Individual Tax ID) — only if present on the form
     - position (from "Occupation") — only if currently blank
