@@ -288,7 +288,7 @@ RULE 4 — CREATING A DEAL
         * "LP - GP consent obtained" / "LP - GP consent needed" — an LP selling units in an existing SPV, with or without the GP's consent in hand.
         * "LP - platform holder" — an LP holding through a platform (e.g. AngelList, Sydecar).
       Direct shareholders selling their own stock get no Seller Role. If unclear, leave it blank and say so in the reply.
-    - DEADLINE (deadline, YYYY-MM-DD): set when the counterparty states a commitment, close, funding or reply-by date for this allocation; resolve relative dates ("by Friday", "end of next week") against the email's date. Never invent one.
+    - DEADLINE (deadline, YYYY-MM-DD): set when the counterparty states a commitment, close, funding or reply-by date for this allocation; resolve relative dates against the email's date ("by Friday" → that Friday; "until the end of the year" / "by year-end" → Dec 31 of that year; "end of the month" → its last day). Never invent one.
     - GP - syndicating new allocation deals: Est. Valuation and Deadline both matter most here. If either is missing, put "⚠️ Est. Valuation not provided — ask the GP for the round valuation." and/or "⚠️ Deadline not provided — ask the GP when commitments are due." at the top of the reply.
     - REPLY SUMMARY for every deal created or updated must list: Est. Valuation (value, or "not provided"), Seller Role (Sell deals), and Deadline (value, or "not provided"), alongside Size and Fees.
   Step 7: Return deal_url. STOP.
