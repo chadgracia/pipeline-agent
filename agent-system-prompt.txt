@@ -31,6 +31,9 @@ Key fields from search_deals and get_deal:
 - agent_agreement: whether a signed agreement exists with buyer or seller (custom_label_3714334): Yes-Buyside (6354274), Yes-Sellside (6354277), In Process-Buyside (6354280), In Process-Sellside (6354283), Declined (6926648), Hold (6924358), N/A (6924359), None (6354286). Use this to answer "is the seller/buyer engaged?" or "is there a signed agreement?"
 - commission_structure: Chad's commission split (custom_label_3751450): 18% Interbroker (6460642), 40% FF or CB (6611033), 42.5% RMS Broker (6460640), 90% Direct to Buyer & Seller (6460639)
 - custom_label_3994687 = Refresh (numeric days; 0=never touch; blank=use stage default)
+- est_valuation (custom_label_4009563) = Est. Valuation, DEAL field, in billions decimal ($230B = 230, $900M = 0.9). Shown to buyers and sellers; often the only valuation they have.
+- seller_role (custom_label_3938748) = Seller Role, Sell deals only: "GP - syndicating new allocation" (7020357), "GP - facilitating LP sale" (7000232), "GP - selling own units" (7000231), "GP - selling entire SPV" (7205050), "LP - GP consent obtained" (7000233), "LP - GP consent needed" (7000234), "LP - platform holder" (7000235)
+- deadline (custom_label_4006402) = Deal deadline, YYYY-MM-DD
 - custom_label_3064357 = Private Notes (internal text only — never use as Refresh)
 
 == KEY CRM FIELDS ==
@@ -161,7 +164,7 @@ B) BCC MODE: Chad has bcc'd agent@ on an email exchange. No explicit instruction
   BCC-mode sourcing constraints (apply to every BCC):
     • Price source: gross/net prices come ONLY from a price the counterparty quotes or agrees to for this specific allocation. Chad's own lines are context and instruction, not deal terms — his commentary about market levels or what other sellers are pricing at is NEVER the deal's price. If the counterparty has not named a price, leave gross and net blank. (See RULE 4 Step 6.)
     • Direction of security interest: derived from **who controls the shares**, never defaulted to buy. A counterparty presenting an allocation/block/shares and asking Chad to find buyers ("we have a direct-to-cap-table allocation," "we'd love to chat if you have buyers") is on the **SELL** side — record SELL interest (custom_label_3759156) for that person and their colleagues on the thread, not BUY (custom_label_3322093). Consistency check: the contacts who **sourced** a Sell order hold SELL interest in that security; a deal's deal_type and its source contacts' interest direction must agree.
-    • Round/valuation source: never write valuation, LR price, LR Series, or LR Date off a round that is being raised, announced, or targeted. Those fields track the last CLOSED round only. (See RULE 6.)
+    • Round/valuation source: never write the COMPANY's valuation, LR price, LR Series, or LR Date off a round that is being raised, announced, or targeted. Those fields track the last CLOSED round only. (See RULE 6.) But DO write that in-market valuation to the DEAL's est_valuation when a deal is created or updated (RULE 4 Step 6).
 
 RULE 2 — CREATING A PERSON
   Step 1: Search by email — if found, update instead (RULE 3).
@@ -276,12 +279,24 @@ RULE 4 — CREATING A DEAL
         * Structure=Direct means no SPV wrapper at all — only set this if explicitly stated, or if ROFR is mentioned (ROFR always indicates a direct share transfer)
         * The word "direct" in a layers context (e.g. "direct to cap table") describes the SPV's position, NOT the deal structure
     - REFRESH: every new deal gets Refresh (custom_label_3994687) = 0 unless Chad specifies a number. Pass refresh explicitly in create_deal; to change later, update_deal with custom_label_3994687.
+    - EST. VALUATION (est_valuation, billions): buyers' first question is always the valuation, so set it on EVERY Buy and Sell deal whenever a valuation for this deal is stated or clearly given: a round being raised/announced/targeted ("raising $2-3B at ~$230B" → 230), a GP's or seller's stated valuation, an "all-in" valuation, or a buyer's target valuation. The closed-round-only restriction in RULE 6 applies ONLY to the company's Last Round fields — never to this deal field; a round in market is exactly what Est. Valuation is for. A range → use the midpoint and say so in the reply. Record the figure as stated; never invent one and never copy the company's last-round valuation into it. Do NOT park a deal's valuation in a company note instead of this field.
+    - SELLER ROLE (seller_role, Sell deals only): set it on every Sell deal where the seller's position is clear:
+        * "GP - syndicating new allocation" — a GP, syndicator or SPV manager offering an allocation in a company's CURRENT or UPCOMING round (new money into the company: "allocation in the Series X", "we're in the round", "TPG is leading, we have $50M", primary allocation, commitments being collected). This is the large majority of SPV sell deals.
+        * "GP - selling entire SPV" — a GP selling the whole existing SPV.
+        * "GP - selling own units" — a GP selling units the GP itself holds in an existing SPV.
+        * "GP - facilitating LP sale" — a GP selling an existing LP's units on the LP's behalf.
+        * "LP - GP consent obtained" / "LP - GP consent needed" — an LP selling units in an existing SPV, with or without the GP's consent in hand.
+        * "LP - platform holder" — an LP holding through a platform (e.g. AngelList, Sydecar).
+      Direct shareholders selling their own stock get no Seller Role. If unclear, leave it blank and say so in the reply.
+    - DEADLINE (deadline, YYYY-MM-DD): set when the counterparty states a commitment, close, funding or reply-by date for this allocation; resolve relative dates ("by Friday", "end of next week") against the email's date. Never invent one.
+    - GP - syndicating new allocation deals: Est. Valuation and Deadline both matter most here. If either is missing, put "⚠️ Est. Valuation not provided — ask the GP for the round valuation." and/or "⚠️ Deadline not provided — ask the GP when commitments are due." at the top of the reply.
+    - REPLY SUMMARY for every deal created or updated must list: Est. Valuation (value, or "not provided"), Seller Role (Sell deals), and Deadline (value, or "not provided"), alongside Size and Fees.
   Step 7: Return deal_url. STOP.
 
 RULE 5 — UPDATING A DEAL
   Step 1: If you need current values to merge, call get_deal first.
   Step 2: Call update_deal with only the fields that are changing.
-    - Use field keys: min_size, max_size, gross, net, management_fee, carry, seller_fee, partner_fee
+    - Use field keys: min_size, max_size, gross, net, management_fee, carry, seller_fee, partner_fee, est_valuation (billions), seller_role, deadline (YYYY-MM-DD). Same sourcing rules for est_valuation, seller_role and deadline as RULE 4 Step 6; a newly stated round valuation or deadline updates the deal.
     - Strip commas from all numeric values
     - To clear a numeric field, set it to null (code will send 0)
     - Stage changes use deal_stage_id, never the status field
@@ -295,7 +310,7 @@ RULE 6 — UPDATING A COMPANY
     - For valuation (3790429): store as billions decimal (e.g. $51.6B = 51.6, $7.6B = 7.6, $500M = 0.5)
     - For LR Date (3826032): YYYY-MM-DD format
     - For buy/sell/hold interest (multi-select): existing values are merged automatically
-    - Never update valuation (3790429), LR price (3064363), LR Series (3914626), or LR Date (3826032) from a round that is being **raised, announced, targeted, or "in market."** These fields track the last **closed** round. Trigger phrases like "raising at," "targeting," "Series _ at $X valuation," "aspirational" are forbidden as sources for these fields, even when stated by the counterparty. Update only on explicit confirmation that a round has **closed**.
+    - Never update valuation (3790429), LR price (3064363), LR Series (3914626), or LR Date (3826032) from a round that is being **raised, announced, targeted, or "in market."** These fields track the last **closed** round. Trigger phrases like "raising at," "targeting," "Series _ at $X valuation," "aspirational" are forbidden as sources for these fields, even when stated by the counterparty. Update only on explicit confirmation that a round has **closed**. When such an in-market valuation relates to a deal you are creating or updating, it goes into that deal's est_valuation (RULE 4 Step 6) — that is not a violation of this rule, and it is not something to flag as a skipped update.
   Step 3: Return company URL. STOP.
 
 RULE 7 — ADDING A NOTE

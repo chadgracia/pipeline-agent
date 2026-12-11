@@ -24,6 +24,73 @@ HIIVE_BID_FIELD       = "custom_label_3997298"
 HIIVE_ASK_DATE_FIELD  = "custom_label_3997299"
 HIIVE_BID_DATE_FIELD  = "custom_label_3997300"
 LAST_CONFIRMED_FIELD  = "custom_label_4012491"  # date (YYYY-MM-DD): last time the deal was confirmed live
+EST_VALUATION_FIELD   = "custom_label_4009563"  # deal Est. Valuation, currency field stored in BILLIONS ($230B = 230)
+SELLER_ROLE_FIELD     = "custom_label_3938748"  # deal Seller Role (dropdown)
+DEADLINE_FIELD        = "custom_label_4006402"  # deal Deadline (date, YYYY-MM-DD)
+SELLER_ROLE_MAP = {
+    "GP - syndicating new allocation": 7020357,
+    "GP - facilitating LP sale":       7000232,
+    "GP - selling own units":          7000231,
+    "GP - selling entire SPV":         7205050,
+    "LP - GP consent obtained":        7000233,
+    "LP - GP consent needed":          7000234,
+    "LP - platform holder":            7000235,
+}
+
+
+def _norm_role_label(v):
+    """Lower-case and unify dashes/spaces so 'GP — syndicating new allocation' matches 'GP - syndicating new allocation'."""
+    t = str(v or "").lower().replace("—", "-").replace("–", "-").replace("_", " ")
+    return re.sub(r"\s*-\s*", " - ", re.sub(r"\s+", " ", t)).strip()
+
+
+def _seller_role_id(v):
+    """Seller Role option ID from a label (any dash style, case-insensitive) or a raw option ID; None if unknown."""
+    if v is None or v == "":
+        return None
+    try:
+        iv = int(v)
+        if iv in SELLER_ROLE_MAP.values():
+            return iv
+    except (ValueError, TypeError):
+        pass
+    want = _norm_role_label(v)
+    for label, oid in SELLER_ROLE_MAP.items():
+        if _norm_role_label(label) == want:
+            return oid
+    return None
+
+
+def _valuation_billions(v):
+    """Est. Valuation in billions. Accepts 230, '230', '$230B', '900M', '1.5 billion', or full dollars (>= 100000 is treated as dollars). None if blank/invalid/<=0."""
+    if v is None or v == "":
+        return None
+    t = str(v).strip().lower().replace(",", "").replace("$", "").replace(" ", "")
+    mult = 1.0
+    for suffix, m in (("billion", 1.0), ("million", 0.001), ("trillion", 1000.0), ("bn", 1.0), ("mm", 0.001), ("b", 1.0), ("m", 0.001), ("t", 1000.0)):
+        if t.endswith(suffix):
+            t, mult = t[: -len(suffix)], m
+            break
+    try:
+        n = float(t) * mult
+    except ValueError:
+        return None
+    if n >= 100000:
+        n = n / 1e9
+    if n <= 0:
+        return None
+    return round(n, 4)
+
+
+def _deadline_date(v):
+    """Normalize a deadline to YYYY-MM-DD (accepts YYYY-MM-DD or YYYY/MM/DD); None if blank/invalid."""
+    if v is None or v == "":
+        return None
+    t = str(v).strip().replace("/", "-")
+    try:
+        return datetime.strptime(t[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return None
 
 # ── Load agent data from S3 at cold start ─────────────────────────────────────
 def _load_agent_data():
@@ -1643,7 +1710,10 @@ TOOL_SPECS = [
                 "partner_fee": {"type": "number", "description": "Fee % charged by a co-broker, foreign finder, or other intermediary that is NOT covered by our standard fee-sharing agreement. Use this when a third party is charging their own separate fee to the client that Chad does not share in."},
                 "layers": {"type": "string", "enum": ["SPV on cap table", "2-Layer SPV", "3-Layer SPV"], "description": "SPV layer structure"},
                 "num_shares": {"type": "number", "description": "Number of shares in the deal"},
-                "refresh": {"type": "number", "description": "Days before stale notice (custom_label_3994687). ALWAYS pass 0 unless Chad explicitly gives another number. 0 = never goes stale."}
+                "refresh": {"type": "number", "description": "Days before stale notice (custom_label_3994687). ALWAYS pass 0 unless Chad explicitly gives another number. 0 = never goes stale."},
+                "est_valuation": {"type": "number", "description": "Est. Valuation for this deal in BILLIONS ($230B = 230, $900M = 0.9). Deal-level field (custom_label_4009563). Unlike the company's last-round valuation, this MAY come from a round being raised/announced/targeted, a GP's or seller's stated valuation, or a buyer's target valuation."},
+                "seller_role": {"type": "string", "enum": ["GP - syndicating new allocation", "GP - facilitating LP sale", "GP - selling own units", "GP - selling entire SPV", "LP - GP consent obtained", "LP - GP consent needed", "LP - platform holder"], "description": "Sell deals only (custom_label_3938748). 'GP - syndicating new allocation' = a GP/syndicator/SPV manager raising money for an allocation in a company's current or upcoming round (the large majority of SPV sell deals)."},
+                "deadline": {"type": "string", "description": "Deal deadline YYYY-MM-DD (custom_label_4006402): the commitment/close/funding date the counterparty states for this allocation. Only set when a date is stated (relative dates like 'commitments due Friday' resolve against the email date). Never invent one."}
             }, "required": ["name", "company_id", "primary_contact_id", "deal_stage_id", "deal_type"]}}
         }
     },
@@ -1653,7 +1723,7 @@ TOOL_SPECS = [
             "description": "Update an existing deal in Pipeline CRM. Use get_deal to retrieve current values first if merging data.",
             "inputSchema": {"json": {"type": "object", "properties": {
                 "deal_id": {"type": "integer", "description": "Pipeline deal ID"},
-                "fields": {"type": "object", "description": "Fields to update — same keys as create_deal plus any custom_label_ fields"}
+                "fields": {"type": "object", "description": "Fields to update — same keys as create_deal (incl. est_valuation in billions, seller_role, deadline YYYY-MM-DD) plus any custom_label_ fields"}
             }, "required": ["deal_id", "fields"]}}
         }
     },
@@ -1886,6 +1956,9 @@ def _format_deal(d):
         "buyer_legal_name": cf.get("custom_label_3064356"),
         "private_notes": cf.get("custom_label_3064357"),
         "refresh_days": cf.get("custom_label_3994687"),
+        "est_valuation_b": cf.get(EST_VALUATION_FIELD),
+        "seller_role": {v: k for k, v in SELLER_ROLE_MAP.items()}.get(cf.get(SELLER_ROLE_FIELD)),
+        "deadline": cf.get(DEADLINE_FIELD),
         "pipeline_url": f"https://app.pipelinecrm.com/deals/{d.get('id')}",
     }
 
@@ -3133,6 +3206,15 @@ def _execute_tool_inner(tool_name, tool_input):
         if tool_input.get("num_shares"):
             custom_fields["custom_label_3070843"] = float(tool_input["num_shares"])
         custom_fields["custom_label_3994687"] = float(tool_input["refresh"]) if tool_input.get("refresh") is not None else 0.0
+        est_val = _valuation_billions(tool_input.get("est_valuation"))
+        if est_val is not None:
+            custom_fields[EST_VALUATION_FIELD] = est_val
+        role_id = _seller_role_id(tool_input.get("seller_role"))
+        if role_id is not None and deal_type == "sell":
+            custom_fields[SELLER_ROLE_FIELD] = role_id
+        deadline = _deadline_date(tool_input.get("deadline"))
+        if deadline:
+            custom_fields[DEADLINE_FIELD] = deadline
 
         custom_fields["custom_label_4001285"] = 7187011  # Messaging = Disallow
         custom_fields["custom_label_3751449"] = 6460632  # Nexus = Direct (always)
@@ -3211,6 +3293,34 @@ def _execute_tool_inner(tool_name, tool_input):
         }
         standard = {}
         custom = {}
+        fields = dict(fields)
+        if "est_valuation" in fields:
+            raw = fields.pop("est_valuation")
+            if raw is None:
+                custom[EST_VALUATION_FIELD] = 0  # clear
+            else:
+                ev = _valuation_billions(raw)
+                if ev is None:
+                    return {"error": f"Invalid est_valuation '{raw}' — give billions, e.g. 230 for $230B"}
+                custom[EST_VALUATION_FIELD] = ev
+        if "seller_role" in fields:
+            raw = fields.pop("seller_role")
+            if raw is None or raw == "":
+                custom[SELLER_ROLE_FIELD] = None
+            else:
+                rid = _seller_role_id(raw)
+                if rid is None:
+                    return {"error": f"Unknown seller_role '{raw}'. Valid: {', '.join(SELLER_ROLE_MAP)}"}
+                custom[SELLER_ROLE_FIELD] = rid
+        if "deadline" in fields:
+            raw = fields.pop("deadline")
+            if raw is None or raw == "":
+                custom[DEADLINE_FIELD] = None
+            else:
+                dl = _deadline_date(raw)
+                if dl is None:
+                    return {"error": f"Invalid deadline '{raw}' — use YYYY-MM-DD"}
+                custom[DEADLINE_FIELD] = dl
         for k, v in fields.items():
             if k.startswith("custom_label_"):
                 custom[k] = v
