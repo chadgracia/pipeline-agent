@@ -26,6 +26,9 @@ HIIVE_BID_DATE_FIELD  = "custom_label_3997300"
 LAST_CONFIRMED_FIELD  = "custom_label_4012491"  # date (YYYY-MM-DD): last time the deal was confirmed live
 EST_VALUATION_FIELD   = "custom_label_4009563"  # deal Est. Valuation, currency field stored in BILLIONS ($230B = 230)
 SELLER_ROLE_FIELD     = "custom_label_3938748"  # deal Seller Role (dropdown)
+STRUCTURE_FIELD       = "custom_label_3064360"  # deal Structure (multi-select)
+STRUCTURE_DIRECT_ID   = 6250090
+STRUCTURE_FUND_ID     = 5077906
 DEADLINE_FIELD        = "custom_label_4006402"  # deal Deadline (date, YYYY-MM-DD)
 SELLER_ROLE_MAP = {
     "GP - syndicating new allocation": 7020357,
@@ -59,6 +62,15 @@ def _seller_role_id(v):
         if _norm_role_label(label) == want:
             return oid
     return None
+
+
+def _is_direct_structure(raw):
+    """True when a deal's Structure option IDs include Direct and not Fund (Direct + Forward counts as Direct)."""
+    ids = {str(x) for x in (raw if isinstance(raw, list) else [raw])}
+    return str(STRUCTURE_DIRECT_ID) in ids and str(STRUCTURE_FUND_ID) not in ids
+
+
+SELLER_ROLE_DIRECT_NOTICE = "Direct deals have no Seller Role: left blank. Do not ask Chad about it or flag it as missing."
 
 
 def _valuation_billions(v):
@@ -1729,7 +1741,7 @@ TOOL_SPECS = [
                 "num_shares": {"type": "number", "description": "Number of shares in the deal"},
                 "refresh": {"type": "number", "description": "Days before stale notice (custom_label_3994687). ALWAYS pass 0 unless Chad explicitly gives another number. 0 = never goes stale."},
                 "est_valuation": {"type": "number", "description": "Est. Valuation for this deal in BILLIONS ($230B = 230, $900M = 0.9). Deal-level field (custom_label_4009563). Unlike the company's last-round valuation, this MAY come from a round being raised/announced/targeted, a GP's or seller's stated valuation, or a buyer's target valuation."},
-                "seller_role": {"type": "string", "enum": ["GP - syndicating new allocation", "GP - facilitating LP sale", "GP - selling own units", "GP - selling entire SPV", "LP - GP consent obtained", "LP - GP consent needed", "LP - platform holder"], "description": "Sell deals only (custom_label_3938748). 'GP - syndicating new allocation' = a GP/syndicator/SPV manager raising money for an allocation in a company's current or upcoming round (the large majority of SPV sell deals)."},
+                "seller_role": {"type": "string", "enum": ["GP - syndicating new allocation", "GP - facilitating LP sale", "GP - selling own units", "GP - selling entire SPV", "LP - GP consent obtained", "LP - GP consent needed", "LP - platform holder"], "description": "FUND/SPV sell deals only (custom_label_3938748). NEVER pass it when Structure is Direct: a direct shareholder (founder, employee, ex-employee, company) is not an LP or GP. 'GP - syndicating new allocation' = a GP/syndicator/SPV manager raising money for an allocation in a company's current or upcoming round (the large majority of SPV sell deals)."},
                 "deadline": {"type": "string", "description": "Deal deadline YYYY-MM-DD (custom_label_4006402): the commitment/close/funding date the counterparty states for this allocation. Only set when a date is stated (relative dates like 'commitments due Friday' resolve against the email date). Never invent one."}
             }, "required": ["name", "company_id", "primary_contact_id", "deal_stage_id", "deal_type"]}}
         }
@@ -3263,6 +3275,13 @@ def _execute_tool_inner(tool_name, tool_input):
             struct_vals = struct_vals_offer
             custom_fields["custom_label_3064360"] = [structure_map[s] for s in struct_vals if s in structure_map]
 
+        # Direct deals never carry a Seller Role. Checked here, on the final structure, because the model
+        # has set "LP - GP consent obtained" on a direct shareholder despite the prompt.
+        seller_role_notice = None
+        if _is_direct_structure(custom_fields.get(STRUCTURE_FIELD)) and custom_fields.pop(SELLER_ROLE_FIELD, None) is not None:
+            seller_role_notice = SELLER_ROLE_DIRECT_NOTICE
+            logger.info("create_deal: seller_role dropped, deal is Direct")
+
         payload = {"deal": {
             "name": deal_name,
             "company_id": tool_input["company_id"],
@@ -3282,6 +3301,7 @@ def _execute_tool_inner(tool_name, tool_input):
                 "structure": struct_vals,
                 **({"structure_source": structure_source} if structure_source else {}),
                 **({"structure_notice": structure_notice} if structure_notice else {}),
+                **({"seller_role_notice": seller_role_notice} if seller_role_notice else {}),
                 "message": "Deal created successfully."
             }
         return {"error": f"HTTP {result['status']}", "detail": result.get("data")}
@@ -3366,6 +3386,27 @@ def _execute_tool_inner(tool_name, tool_input):
                         custom[label] = [mapped] if k == "deal_type" else mapped
             else:
                 standard[k] = v
+        # Direct deals never carry a Seller Role: judge by the structure being written, else by the live deal.
+        seller_role_notice = None
+        role_requested = custom.get(SELLER_ROLE_FIELD) not in (None, "", 0)
+        if STRUCTURE_FIELD in custom:
+            is_direct = _is_direct_structure(custom[STRUCTURE_FIELD])
+        elif role_requested:
+            is_direct = False
+            try:
+                live = call_pipeline_api("GET", f"/deals/{deal_id}.json")
+                if live["status"] == 200:
+                    is_direct = _is_direct_structure((live["data"].get("custom_fields") or {}).get(STRUCTURE_FIELD))
+                else:
+                    logger.warning(f"update_deal: structure check got HTTP {live['status']}, proceeding with seller_role")
+            except Exception as e:
+                logger.warning(f"update_deal: structure check failed, proceeding with seller_role: {e}")
+        else:
+            is_direct = False
+        if is_direct:
+            custom[SELLER_ROLE_FIELD] = None
+            if role_requested:
+                seller_role_notice = SELLER_ROLE_DIRECT_NOTICE
         # Track which fields were intentionally cleared (set to None -> 0)
         cleared_fields = {k: DEAL_FIELD_MAP[k] for k, v in fields.items() if k in DEAL_FIELD_MAP and v is None}
         payload = {"deal": standard}
@@ -3381,7 +3422,8 @@ def _execute_tool_inner(tool_name, tool_input):
                 failed = [k for k, label in cleared_fields.items() if cf.get(label) not in (None, "", 0)]
                 if failed:
                     return {"success": False, "warning": f"Pipeline did not clear: {', '.join(failed)}. Clear manually in Pipeline."}
-        return {"success": True, "message": "Deal updated successfully."}
+        return {"success": True, "message": "Deal updated successfully.",
+                **({"seller_role_notice": seller_role_notice} if seller_role_notice else {})}
 
     elif tool_name == "search_deals_cache":
         try:
