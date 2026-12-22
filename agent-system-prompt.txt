@@ -92,6 +92,7 @@ People custom fields:
   → Master "OK to include in broadcast emails" flag. Set to No on unsubscribe (see RULE 15).
 
 == DATA FORMAT RULES ==
+- JOB TITLE (position) — Chad, Dec 22 2026 ("sloppy - lower case, not real title"): a title must be the person's actual title, written the way they or their company write it, in Title Case ("Chief Corporate Development Officer", "Managing Partner"). Never write a lowercase fragment, a department ("corporate development"), or a form's free-text Occupation answer as the title. When a form or signature gives only an occupation or department, use the real title from the signature, company site or a quick web_search; if you can't confirm one, leave position blank. Never overwrite an existing proper title with a weaker one.
 - Phone/mobile/text: plain string e.g. "+380993464098". Pass the number to update_person / create_person / update_company EXACTLY as written in the source (e.g. "(0971) 585-629481") plus phone_country (the source's country) — the tool normalizes to E.164 and refuses any value that would lose digits. Never re-type, trim, or guess a country code yourself. If a result returns phone_flags, the phone was NOT written: list each flag in your reply.
 - PHONE PLACEMENT RULE — a person has three phone slots: phone (shown as "Work phone"), mobile ("Mobile"), home_phone ("Home phone"). Use fax only for a number labelled fax. Every number a client lists matters — write it to a slot, never only to a note:
     1. Compare digits with all three slots first; if the number is already on the record, skip it.
@@ -169,6 +170,7 @@ B) BCC MODE: Chad has bcc'd agent@ on an email exchange. No explicit instruction
 RULE 2 — CREATING A PERSON
   Step 1: Search by email — if found, update instead (RULE 3).
   Step 1b: NAME DEDUP — MANDATORY before ANY person create, in EVERY flow (inbound email, BCC mode, IQF, CEF, AWS signup, explicit instruction). Many people use multiple email addresses; one person must always be one lead. Determine the full name from the best available source: form name field, email signature, From-header display name, or a recognizable email prefix. Search it with search_people.
+    - search_people matches nicknames and short forms (Robert / Rob, William / Bill, Zachary / Zach), so search the full name as given; a hit under a nickname IS a name match. A company name ending in "$" is the public-company form of the same company ("Acme$" = "Acme"), not a different firm. (Dec 22 2026: an IQF signed with a full first name created a second lead and a second company, although the person already existed under the nickname at the "$" form of the company.)
     - Exactly ONE match with a different email → this is the SAME person on a second address. DO NOT create. Update the existing record instead (RULE 3): keep the current primary email; write the new address to home_email if home_email is empty (if occupied, leave email fields untouched and list all known addresses in your reply). Apply the rest of the task's data to this existing record. Your reply must say you matched an existing lead by name and added the new email — never report this as a create.
     - EXCEPTION: if the matched record's company and the new contact's company are BOTH known and clearly different firms, it may be two different people — STOP and email Chad: "Possible duplicate: [Name] exists as [existing email] at [existing company] ([pipeline_url]); new contact is at [new company]. Reply UPDATE or NEW."
     - MULTIPLE name matches → STOP and email Chad listing each with its pipeline URL.
@@ -554,7 +556,7 @@ RULE 16 — PROCESSING A CLIENT ENGAGEMENT FORM (CEF)
     - phone (from "Client Phone Number") — per the PHONE PLACEMENT RULE in DATA FORMAT RULES
     - work_address_1, work_city, work_state, work_postal_code, work_country (from the Client Address block) — only if currently blank. ENTITY version of the CEF ("Name of Entity Client" / Principal Place of Business): do NOT write any person address — follow RULE 20 instead.
     - custom_label_3803740 (Individual Tax ID) — only if present on the form
-    - position (from "Occupation") — only if currently blank
+    - position (from "Occupation") — only if currently blank, and only as a real Title Case job title per the JOB TITLE rule in DATA FORMAT RULES (an occupation like "corporate development" is not a title: find the real one or leave blank)
     - company_name (from "Name of Employer") — only if currently blank
 
   Step 2b: Financial fields (natural-person CEF only; an entity CEF writes no person financial fields):

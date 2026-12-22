@@ -793,6 +793,23 @@ def _first_names_consistent(a, b, nick):
     short, long_ = sorted((a, b), key=len)
     return len(short) >= 3 and long_.startswith(short)
 
+def _person_name_matches(query, first_name, last_name, nick):
+    """search_people name match. A plain substring match misses the same person under a nickname
+    (Dec 22 2026: an IQF signed with a full first name duplicated a lead stored under its nickname).
+    So a 2+ word query also matches when the last name is the same and the first names are
+    consistent (equal, nickname pair, or a 3+ letter prefix like Zach / Zachary)."""
+    q = (query or "").lower().strip()
+    full = f"{first_name or ''} {last_name or ''}".lower().strip()
+    if q and q in full:
+        return True
+    qfirst, qlast = _split_person_name(query)
+    if not qfirst or not qlast:
+        return False
+    pfirst, plast = _split_person_name(full)
+    if not pfirst or not plast or qlast[-1] != plast[-1]:
+        return False
+    return _first_names_consistent(qfirst, pfirst, nick)
+
 def _extract_emails(text):
     out = []
     for e in _EMAIL_RE.findall(text or ""):
@@ -2130,6 +2147,7 @@ def _execute_tool_inner(tool_name, tool_input):
         query = tool_input['query'].lower().strip()
         people = get_snapshot("people.json")
         matches = []
+        nick = _nickname_map()
         for p in people:
             emails = {(p.get(f) or "").lower().strip() for f in ("email", "email2", "home_email")}
             emails.discard("")
@@ -2139,7 +2157,7 @@ def _execute_tool_inner(tool_name, tool_input):
                 if query in emails:
                     matches.append(p)
             else:
-                if query in name or query in company:
+                if query in company or _person_name_matches(query, p.get('first_name'), p.get('last_name'), nick):
                     matches.append(p)
             if len(matches) >= 10:
                 break
