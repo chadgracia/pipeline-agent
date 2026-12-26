@@ -1758,7 +1758,9 @@ TOOL_SPECS = [
                 "refresh": {"type": "number", "description": "Days before stale notice (custom_label_3994687). ALWAYS pass 0 unless Chad explicitly gives another number. 0 = never goes stale."},
                 "est_valuation": {"type": "number", "description": "Est. Valuation for this deal in BILLIONS ($230B = 230, $900M = 0.9). Deal-level field (custom_label_4009563). Unlike the company's last-round valuation, this MAY come from a round being raised/announced/targeted, a GP's or seller's stated valuation, or a buyer's target valuation."},
                 "seller_role": {"type": "string", "enum": ["GP - syndicating new allocation", "GP - facilitating LP sale", "GP - selling own units", "GP - selling entire SPV", "LP - GP consent obtained", "LP - GP consent needed", "LP - platform holder"], "description": "FUND/SPV sell deals only (custom_label_3938748). NEVER pass it when Structure is Direct: a direct shareholder (founder, employee, ex-employee, company) is not an LP or GP. 'GP - syndicating new allocation' = a GP/syndicator/SPV manager raising money for an allocation in a company's current or upcoming round (the large majority of SPV sell deals)."},
-                "deadline": {"type": "string", "description": "Deal deadline YYYY-MM-DD (custom_label_4006402): the commitment/close/funding date the counterparty states for this allocation. Only set when a date is stated (relative dates like 'commitments due Friday' resolve against the email date). Never invent one."}
+                "deadline": {"type": "string", "description": "Deal deadline YYYY-MM-DD (custom_label_4006402): the commitment/close/funding date the counterparty states for this allocation. Only set when a date is stated (relative dates like 'commitments due Friday' resolve against the email date). Never invent one."},
+                "separate_from_deal_ids": {"type": "array", "items": {"type": "integer"}, "description": "Only after a DUPLICATE_DEAL error, and only when RULE 18 allows it: the deal_ids from `matches` that are a different position."},
+                "separate_reason": {"type": "string", "description": "Required with separate_from_deal_ids: the fact that shows it is a different position. It is shown to Chad."}
             }, "required": ["name", "company_id", "primary_contact_id", "deal_stage_id", "deal_type"]}}
         }
     },
@@ -1934,6 +1936,83 @@ def execute_tool(tool_name, tool_input):
         logger.error(f"Tool error in {tool_name}: {e}")
         return {"error": str(e)}
 
+# Live stages only: a closed, lost or obsolete deal never blocks a new one.
+AGENT_AGREEMENT_LABELS = {6354274: "Yes - Buyside", 6354277: "Yes - Sellside", 6354280: "In Process - Buyside",
+                          6354283: "In Process - Sellside", 6926648: "Declined", 6924358: "Hold",
+                          6924359: "N/A", 6354286: "None"}
+ACTIVE_DEAL_STAGES = {2109142, 111800, 2094373, 2381534, 2388323, 2517909, 2381535, 2533998, 2426790}
+DEAL_TYPE_FIELD    = "custom_label_1958"
+DEAL_SIDE_IDS      = {"buy": 5077819, "sell": 5011675}
+SELLER_LEGAL_FIELD = "custom_label_3803743"  # deal Seller Legal Name (text)
+BUYER_LEGAL_FIELD  = "custom_label_3805785"  # deal Buyer Legal Name (text)
+
+
+def live_company_deals(company_id):
+    """Every deal on a company from the LIVE API. Raises when any page can't be read, so callers fail closed."""
+    out, page, pages = [], 1, 1
+    while page <= pages:
+        url = f"/deals.json?conditions[company_id]={int(company_id)}&per_page=200&page={page}"
+        res = call_pipeline_api("GET", url)
+        if res["status"] != 200:
+            res = call_pipeline_api("GET", url)
+        data = res.get("data")
+        # The list comes back under "entries". Reading any other key silently turns this check off.
+        if res["status"] != 200 or not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+            raise RuntimeError(f"GET /deals.json for company {company_id} page {page}: HTTP {res['status']}")
+        out.extend(data["entries"])
+        pages = (data.get("pagination") or {}).get("pages", 1) or 1
+        page += 1
+    return [d for d in out if d.get("company_id") in (None, int(company_id))]
+
+
+def find_duplicate_deals(company_id, contact_id, deal_type, email_text=""):
+    """Live deals that may already be this position: same company, same side, active stage, and tied to
+    this contact. Not only as primary contact: spouses, assistants and entities often split one position
+    between the person who writes and the person who signs."""
+    deals = live_company_deals(company_id)
+    side_id = DEAL_SIDE_IDS.get(deal_type)
+    candidates = []
+    for d in deals:
+        if d.get("is_archived") or d.get("deal_stage_id") not in ACTIVE_DEAL_STAGES:
+            continue
+        raw = (d.get("custom_fields") or {}).get(DEAL_TYPE_FIELD)
+        ids = {int(x) for x in (raw if isinstance(raw, list) else [raw]) if str(x or "").isdigit()}
+        if side_id and ids and side_id not in ids:
+            continue
+        candidates.append(d)
+    if not candidates:
+        return []
+    res = call_pipeline_api("GET", f"/people/{int(contact_id)}.json")
+    if res["status"] != 200 or not isinstance(res.get("data"), dict):
+        raise RuntimeError(f"GET /people/{contact_id}.json: HTTP {res['status']}")
+    person = res["data"]
+    first, last = person.get("first_name"), person.get("last_name")
+    legal_field = SELLER_LEGAL_FIELD if deal_type == "sell" else BUYER_LEGAL_FIELD
+    in_email = {e for e in _extract_emails(email_text) if not _is_internal_email(e)}
+    found = []
+    for d in candidates:
+        cf, primary = d.get("custom_fields") or {}, d.get("primary_contact") or {}
+        legal = cf.get(legal_field)
+        reason = None
+        if d.get("primary_contact_id") == int(contact_id):
+            reason = "same primary contact"
+        elif int(contact_id) in (d.get("person_ids") or []):
+            reason = "this contact is already linked to the deal"
+        elif legal and first and last and _person_name_matches(legal, first, last, _nickname_map()):
+            reason = f"the deal's {'Seller' if deal_type == 'sell' else 'Buyer'} Legal Name is {legal}"
+        else:
+            shared = in_email & {(primary.get(k) or "").lower() for k in ("email", "email2", "home_email")} - {""}
+            if shared:
+                reason = f"its primary contact ({', '.join(sorted(shared))}) is in this email"
+        if reason:
+            found.append({
+                "deal_id": d.get("id"), "name": d.get("name"),
+                "stage": (d.get("deal_stage") or {}).get("name"),
+                "primary_contact": f"{primary.get('first_name') or ''} {primary.get('last_name') or ''}".strip(),
+                "match": reason, "url": f"https://app.pipelinecrm.com/deals/{d.get('id')}"})
+    return found
+
+
 def _format_deal(d):
     """Translate raw deal snapshot into labeled, human-readable fields."""
     cf = d.get("custom_fields", {}) or {}
@@ -1979,6 +2058,9 @@ def _format_deal(d):
         "company": (d.get("company") or {}).get("name"),
         "company_id": d.get("company_id"),
         "primary_contact_id": d.get("primary_contact_id"),
+        "primary_contact": " ".join(x for x in ((d.get("primary_contact") or {}).get("first_name"),
+                                                 (d.get("primary_contact") or {}).get("last_name")) if x) or None,
+        "agent_agreement": AGENT_AGREEMENT_LABELS.get(_single_option_id(cf.get("custom_label_3714334"))),
         "updated_at": d.get("updated_at"),
         "created_at": d.get("created_at"),
         "deal_type": deal_type,
@@ -1997,8 +2079,8 @@ def _format_deal(d):
         "seller_fee_pct": pct(cf.get("custom_label_3940560")),
         "partner_fee_pct": pct(cf.get("custom_label_3940561")),
         "chad_commission_rate": cf.get("custom_label_3814251"),
-        "seller_legal_name": cf.get("custom_label_3064355"),
-        "buyer_legal_name": cf.get("custom_label_3064356"),
+        "seller_legal_name": cf.get(SELLER_LEGAL_FIELD),
+        "buyer_legal_name": cf.get(BUYER_LEGAL_FIELD),
         "private_notes": cf.get("custom_label_3064357"),
         "refresh_days": cf.get("custom_label_3994687"),
         "est_valuation_b": cf.get(EST_VALUATION_FIELD),
@@ -3168,45 +3250,30 @@ def _execute_tool_inner(tool_name, tool_input):
             return {"error": str(e), "url": url}
 
     elif tool_name == "create_deal":
-        # Live duplicate-deal guard — the deals.json snapshot is hourly and can miss recent deals.
+        # Live duplicate-deal guard: the deals.json snapshot is hourly and can miss recent deals.
+        em = _CURRENT_EMAIL or {}
         try:
-            company_id = int(tool_input["company_id"])
-            primary_contact_id = int(tool_input["primary_contact_id"])
-            matches = []
-            page = 1
-            pages = 1
-            while page <= pages:
-                result = call_pipeline_api("GET", f"/deals.json?conditions[company_id]={company_id}&per_page=200&page={page}")
-                if result["status"] != 200:
-                    logger.warning(f"create_deal: duplicate check got HTTP {result['status']}, proceeding with creation")
-                    matches = []
-                    break
-                data = result["data"]
-                pages = data.get("pagination", {}).get("pages", 1)
-                for d in data.get("deals", data.get("data", [])):
-                    if d.get("primary_contact_id") != primary_contact_id:
-                        continue
-                    if d.get("is_archived"):
-                        continue
-                    if d.get("deal_stage_id") == 2348038:  # Obsolete
-                        continue
-                    matches.append(d)
-                page += 1
-            if matches:
-                existing = matches[0]
-                existing_name = existing.get("name")
-                existing_stage = (existing.get("deal_stage") or {}).get("name")
-                existing_id = existing.get("id")
-                return {
-                    "error": "DUPLICATE_DEAL",
-                    "message": f"A deal already exists for this person and company: '{existing_name}' (deal_id {existing_id}, stage {existing_stage}). Do NOT create another deal. Use update_deal on the existing deal if the terms changed.",
-                    "existing_deal_id": existing_id,
-                    "existing_deal_name": existing_name,
-                    "existing_deal_stage": existing_stage,
-                    "url": f"https://app.pipelinecrm.com/deals/{existing_id}"
-                }
+            duplicates = find_duplicate_deals(
+                tool_input["company_id"], tool_input["primary_contact_id"],
+                str(tool_input.get("deal_type") or "").lower(), f"{em.get('subject') or ''}\n{em.get('body') or ''}")
         except Exception as e:
-            logger.warning(f"create_deal: duplicate check failed, proceeding with creation: {e}")
+            logger.error(f"create_deal: duplicate check failed, nothing created: {e}")
+            return {"error": "DUPLICATE_CHECK_FAILED",
+                    "message": "Could not check Pipeline for an existing deal, so NOTHING was created. Do not retry. Tell Chad."}
+        separate_ids = {int(x) for x in (tool_input.get("separate_from_deal_ids") or []) if str(x).isdigit()}
+        separate_reason = str(tool_input.get("separate_reason") or "").strip()
+        blocking = [m for m in duplicates if not (separate_reason and m["deal_id"] in separate_ids)]
+        if blocking:
+            return {
+                "error": "DUPLICATE_DEAL",
+                "message": "NOTHING was created: this position may already have a deal. Use update_deal on it. See RULE 18.",
+                "existing_deal_id": blocking[0]["deal_id"],
+                "matches": blocking,
+            }
+        separate_notice = None
+        if duplicates:
+            separate_notice = "SEPARATE DEAL CREATED next to " + ", ".join(
+                f"{m['name']} ({m['deal_id']})" for m in duplicates) + f": {separate_reason}"
 
         type_map      = _DEAL_FIELDS["deal_type"]["values"]
         structure_map = _DEAL_FIELDS["structure"]["values"]
@@ -3319,6 +3386,7 @@ def _execute_tool_inner(tool_name, tool_input):
                 **({"structure_source": structure_source} if structure_source else {}),
                 **({"structure_notice": structure_notice} if structure_notice else {}),
                 **({"seller_role_notice": seller_role_notice} if seller_role_notice else {}),
+                **({"separate_deal_notice": separate_notice} if separate_notice else {}),
                 "message": "Deal created successfully."
             }
         return {"error": f"HTTP {result['status']}", "detail": result.get("data")}

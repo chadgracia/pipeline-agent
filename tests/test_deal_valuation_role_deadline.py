@@ -14,10 +14,10 @@ from datetime import date, datetime, timezone
 _SRC = pathlib.Path(__file__).resolve().parent.parent / "lambda_function.py"
 _tree = ast.parse(_SRC.read_text())
 _FUNCS = {"_norm_role_label", "_seller_role_id", "_valuation_billions", "_deadline_date", "_is_direct_structure",
-          "_proof_of_shares_id", "_format_deal", "_execute_tool_inner"}
+          "_proof_of_shares_id", "_format_deal", "_single_option_id", "_execute_tool_inner"}
 _ASSIGNS = {"EST_VALUATION_FIELD", "SELLER_ROLE_FIELD", "DEADLINE_FIELD", "SELLER_ROLE_MAP",
             "STRUCTURE_FIELD", "STRUCTURE_DIRECT_ID", "STRUCTURE_FUND_ID", "SELLER_ROLE_DIRECT_NOTICE",
-            "LAST_CONFIRMED_FIELD", "PROOF_OF_SHARES_FIELD", "PROOF_OF_SHARES_MAP"}
+            "LAST_CONFIRMED_FIELD", "PROOF_OF_SHARES_FIELD", "PROOF_OF_SHARES_MAP", "SELLER_LEGAL_FIELD", "BUYER_LEGAL_FIELD", "AGENT_AGREEMENT_LABELS"}
 _body = [n for n in _tree.body
          if (isinstance(n, ast.FunctionDef) and n.name in _FUNCS)
          or (isinstance(n, ast.Assign) and any(getattr(t, "id", None) in _ASSIGNS for t in n.targets))]
@@ -119,8 +119,8 @@ class DirectDealsHaveNoSellerRole(unittest.TestCase):
             if method == "POST":
                 writes.append(payload["deal"]["custom_fields"])
                 return {"status": 200, "data": {"id": 1}}
-            return {"status": 200, "data": {"name": "Kraken", "deals": []}}
-        _ns.update(call_pipeline_api=api, _CURRENT_EMAIL=None, build_deal_name=lambda *a: "Kraken: Sell",
+            return {"status": 200, "data": {"name": "Kraken"}}
+        _ns.update(call_pipeline_api=api, find_duplicate_deals=lambda *a: [], _CURRENT_EMAIL=None, build_deal_name=lambda *a: "Kraken: Sell",
                    _parse_web_offer=lambda *a: offer_structure, _offer_applies=lambda o, *a: bool(o),
                    _offer_structure=lambda o: (o, "offer form", None))
         out = _ns["_execute_tool_inner"]("create_deal", {

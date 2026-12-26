@@ -13,10 +13,10 @@ from datetime import date, datetime, timezone
 _SRC = pathlib.Path(__file__).resolve().parent.parent / "lambda_function.py"
 _tree = ast.parse(_SRC.read_text())
 _FUNCS = {"_norm_role_label", "_seller_role_id", "_valuation_billions", "_deadline_date", "_is_direct_structure",
-          "_proof_of_shares_id", "_format_deal", "_execute_tool_inner"}
+          "_proof_of_shares_id", "_format_deal", "_single_option_id", "_execute_tool_inner"}
 _ASSIGNS = {"EST_VALUATION_FIELD", "SELLER_ROLE_FIELD", "DEADLINE_FIELD", "SELLER_ROLE_MAP", "STRUCTURE_FIELD",
             "STRUCTURE_DIRECT_ID", "STRUCTURE_FUND_ID", "SELLER_ROLE_DIRECT_NOTICE",
-            "PROOF_OF_SHARES_FIELD", "PROOF_OF_SHARES_MAP"}
+            "PROOF_OF_SHARES_FIELD", "PROOF_OF_SHARES_MAP", "SELLER_LEGAL_FIELD", "BUYER_LEGAL_FIELD", "AGENT_AGREEMENT_LABELS"}
 _body = [n for n in _tree.body
          if (isinstance(n, ast.FunctionDef) and n.name in _FUNCS)
          or (isinstance(n, ast.Assign) and any(getattr(t, "id", None) in _ASSIGNS for t in n.targets))]
