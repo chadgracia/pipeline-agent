@@ -30,6 +30,13 @@ STRUCTURE_FIELD       = "custom_label_3064360"  # deal Structure (multi-select)
 STRUCTURE_DIRECT_ID   = 6250090
 STRUCTURE_FUND_ID     = 5077906
 DEADLINE_FIELD        = "custom_label_4006402"  # deal Deadline (date, YYYY-MM-DD)
+PROOF_OF_SHARES_FIELD = "custom_label_4016595"  # deal Proof of Shares (dropdown)
+PROOF_OF_SHARES_MAP = {
+    "Not requested":    7233432,
+    "Requested":        7233433,
+    "Received":         7233434,
+    "Approved by Glen": 7233435,
+}
 SELLER_ROLE_MAP = {
     "GP - syndicating new allocation": 7020357,
     "GP - facilitating LP sale":       7000232,
@@ -60,6 +67,15 @@ def _seller_role_id(v):
     want = _norm_role_label(v)
     for label, oid in SELLER_ROLE_MAP.items():
         if _norm_role_label(label) == want:
+            return oid
+    return None
+
+
+def _proof_of_shares_id(v):
+    """Proof of Shares option ID from a label (case-insensitive) or a raw option ID; None if unknown."""
+    t = re.sub(r"\s+", " ", str(v if v is not None else "").replace("_", " ")).strip().lower()
+    for label, oid in PROOF_OF_SHARES_MAP.items():
+        if t in (label.lower(), str(oid)):
             return oid
     return None
 
@@ -1752,7 +1768,7 @@ TOOL_SPECS = [
             "description": "Update an existing deal in Pipeline CRM. Use get_deal to retrieve current values first if merging data.",
             "inputSchema": {"json": {"type": "object", "properties": {
                 "deal_id": {"type": "integer", "description": "Pipeline deal ID"},
-                "fields": {"type": "object", "description": "Fields to update — same keys as create_deal (incl. est_valuation in billions, seller_role, deadline YYYY-MM-DD) plus any custom_label_ fields"}
+                "fields": {"type": "object", "description": "Fields to update — same keys as create_deal (incl. est_valuation in billions, seller_role, deadline YYYY-MM-DD), plus proof_of_shares ('Not requested', 'Requested', 'Received' or 'Approved by Glen'; null clears it; only when Chad asks), plus any custom_label_ fields"}
             }, "required": ["deal_id", "fields"]}}
         }
     },
@@ -1988,6 +2004,7 @@ def _format_deal(d):
         "est_valuation_b": cf.get(EST_VALUATION_FIELD),
         "seller_role": {v: k for k, v in SELLER_ROLE_MAP.items()}.get(cf.get(SELLER_ROLE_FIELD)),
         "deadline": cf.get(DEADLINE_FIELD),
+        "proof_of_shares": {v: k for k, v in PROOF_OF_SHARES_MAP.items()}.get(cf.get(PROOF_OF_SHARES_FIELD)),
         "pipeline_url": f"https://app.pipelinecrm.com/deals/{d.get('id')}",
     }
 
@@ -3359,6 +3376,16 @@ def _execute_tool_inner(tool_name, tool_input):
                 if dl is None:
                     return {"error": f"Invalid deadline '{raw}' — use YYYY-MM-DD"}
                 custom[DEADLINE_FIELD] = dl
+        for key in ("proof_of_shares", PROOF_OF_SHARES_FIELD):
+            if key in fields:
+                raw = fields.pop(key)
+                if raw is None or raw == "":
+                    custom[PROOF_OF_SHARES_FIELD] = None
+                else:
+                    pid = _proof_of_shares_id(raw)
+                    if pid is None:
+                        return {"error": f"Unknown proof_of_shares '{raw}'. Valid: {', '.join(PROOF_OF_SHARES_MAP)}"}
+                    custom[PROOF_OF_SHARES_FIELD] = pid
         for k, v in fields.items():
             if k.startswith("custom_label_"):
                 custom[k] = v

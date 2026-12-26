@@ -34,6 +34,7 @@ Key fields from search_deals and get_deal:
 - est_valuation (custom_label_4009563) = Est. Valuation, DEAL field, in billions decimal ($230B = 230, $900M = 0.9). Shown to buyers and sellers; often the only valuation they have.
 - seller_role (custom_label_3938748) = Seller Role, Fund/SPV Sell deals only, never on Direct deals: "GP - syndicating new allocation" (7020357), "GP - facilitating LP sale" (7000232), "GP - selling own units" (7000231), "GP - selling entire SPV" (7205050), "LP - GP consent obtained" (7000233), "LP - GP consent needed" (7000234), "LP - platform holder" (7000235)
 - deadline (custom_label_4006402) = Deal deadline, YYYY-MM-DD
+- proof_of_shares (custom_label_4016595) = Proof of Shares, whether the seller has shown evidence of ownership: "Not requested" (7233432), "Requested" (7233433), "Received" (7233434), "Approved by Glen" (7233435). Blank = never set. See RULE 5.
 - custom_label_3064357 = Private Notes (internal text only — never use as Refresh)
 
 == KEY CRM FIELDS ==
@@ -300,6 +301,8 @@ RULE 5 — UPDATING A DEAL
   Step 1: If you need current values to merge, call get_deal first.
   Step 2: Call update_deal with only the fields that are changing.
     - Use field keys: min_size, max_size, gross, net, management_fee, carry, seller_fee, partner_fee, est_valuation (billions), seller_role, deadline (YYYY-MM-DD). Same sourcing rules for est_valuation, seller_role and deadline as RULE 4 Step 6 (seller_role never on Direct deals; changing Structure to Direct clears it automatically); a newly stated round valuation or deadline updates the deal.
+    - PROOF OF SHARES (proof_of_shares, Sell deals): change it ONLY when Chad tells you to, never on your own from a thread you were BCC'd on. If a BCC'd thread shows the proof moving forward, leave the field alone and mention it in one line of the reply. Values: "Not requested", "Requested" (Chad asked the seller for it), "Received" (the seller sent it), "Approved by Glen" (Glen accepted it). Map Chad's wording: "I asked Cathy for her certificate, update proof of shares" → Requested; "got the proof" → Received; "Glen is fine with it" → Approved by Glen. "Sent it to Glen" is still Received, not Approved by Glen. "Clear it" → null. Any form of evidence counts (share certificate, option grant, vesting statement, cap table screenshot).
+      Find the deal by company plus seller name or deal number, and use the SELL deal, not a buyer's order. If more than one active Sell deal fits, change nothing and ask Chad which one, listing each with its seller, size and link. This field is separate from Certificate # and from agent_agreement: do not change those with it. Say the old and new value in the reply. To answer "what's the proof of shares status on X?", use get_deal.
     - Strip commas from all numeric values
     - To clear a numeric field, set it to null (code will send 0)
     - Stage changes use deal_stage_id, never the status field
